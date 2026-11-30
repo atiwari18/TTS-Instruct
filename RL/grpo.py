@@ -12,6 +12,7 @@ class GRPO():
         
         self.exploration = exploration
         self.max_prompt_tokens=4096
+    
     def _get_action_log_probs(self, model, tokenizer, sentences, boundary, selected, budget):
         numbered_script = "\n".join(
             f"[{i}] {sentence}"
@@ -120,43 +121,56 @@ class GRPO():
     #     return len(chosen & target) / budget
 
 
-    def longest_reward(
-        self, decisions, sentences, budget,
-        exact_weight=0.5
-    ):
+    def longest_reward(self, decisions, sentences, budget):
         if budget == 0:
             return 1.0
 
         lengths = [len(s) for s in sentences]
 
-        target = set(
-            sorted(
-                range(len(sentences)),
-                key=lambda i: (-lengths[i], i)
-            )[:budget]
-        )
+        target = sorted(
+            range(len(sentences)),
+            key=lambda i: (-lengths[i], i)
+        )[:budget]
 
-        chosen = {
+        chosen = [
             i for i, action in enumerate(decisions)
             if action == 1
-        }
+        ]
 
-        # Original reward
-        exact_reward = len(chosen & target) / budget
+        optimal_total = sum(lengths[i] for i in target)
+        selected_total = sum(lengths[i] for i in chosen)
 
-        # Length-sensitive reward
-        selected_length = sum(lengths[i] for i in chosen)
-        optimal_length = sum(lengths[i] for i in target)
+        if optimal_total == 0:
+            return 1.0
 
-        length_reward = (
-            selected_length / optimal_length
-            if optimal_length > 0 else 1.0
+        return selected_total / optimal_total
+
+    @torch.no_grad()
+    def inspect_policy(self, model, tokenizer, script, label):
+        model.eval()
+
+        sentences = script["sentences"]
+        budget = script["budget_K"]
+
+        log_probs = self._get_action_log_probs(
+            model=model,
+            tokenizer=tokenizer,
+            sentences=sentences,
+            boundary=1,
+            selected=[],
+            budget=budget
         )
 
-        return (
-            exact_weight * exact_reward
-            + (1 - exact_weight) * length_reward
+        probs = log_probs.exp()
+        q = budget / len(sentences)
+
+        print(
+            f"{label} | "
+            f"Budget baseline={q:.6f} | "
+            f"P(pause)={probs[1].item():.8f} | "
+            f"P(no pause)={probs[0].item():.8f}"
         )
+
 
     def grpo_steps(self, model, tokenizer, script, group_size):
         sentences, budget = script["sentences"], script["budget_K"]
@@ -184,16 +198,34 @@ class GRPO():
             rewards.append(reward)
             decisions.append(pause_sequence)
 
+        unique_sequences = {
+            tuple(t["decisions"])
+            for t in decisions
+        }
+
+        print(
+            f"Unique sequences: "
+            f"{len(unique_sequences)}/{group_size}"
+        )
+
+        print(
+            "Selected pauses:",
+            [
+                [i + 1 for i, a in enumerate(t["decisions"]) if a == 1]
+                for t in decisions
+            ]
+        )
+
         #Calculating advantages
         rewards = torch.tensor(rewards, dtype=torch.float32)
         mean_reward = rewards.mean().item()
         std_reward = rewards.std(unbiased=False).item()
 
-        print(
-            f"Rollout rewards: {rewards.tolist()} | "
-            f"Mean: {mean_reward:.3f} | "
-            f"Std: {std_reward:.3f}"
-        )
+        # print(
+        #     f"Rollout rewards: {rewards.tolist()} | "
+        #     f"Mean: {mean_reward:.3f} | "
+        #     f"Std: {std_reward:.3f}"
+        # )
 
         positive_reward_rate = (
             (rewards > 0).float().mean().item()
@@ -201,11 +233,19 @@ class GRPO():
 
         print(f"Positive reward rate: {positive_reward_rate:.3f}")
 
-        if std_reward < 1e-8:
+        reward_spread = (
+            rewards.max() - rewards.min()
+        ).item()
+
+        if reward_spread < 1e-6:
             return None, mean_reward
 
+        # advantages = (
+        #     (rewards - rewards.mean()) / std_reward
+        # ).tolist()
+
         advantages = (
-            (rewards - rewards.mean()) / std_reward
+            rewards - rewards.mean()
         ).tolist()
 
         #Replay with gradients
@@ -214,6 +254,16 @@ class GRPO():
             for d in pause_sequence["free_decisions"]:
                 #Reconstruct original decision 
                 log_probs = self._get_action_log_probs(model, tokenizer, sentences, d["boundary"], d["selected_before"], budget)
+
+                # probs = log_probs.exp()
+                # entropy = -(probs * log_probs).sum()
+                # boundary = d["boundary"]
+
+                # print(
+                #     f"Boundary {boundary} | "
+                #     f"P(pause)={probs[1].item():.4f} | "
+                #     f"Entropy={entropy.item():.4f}"
+                # )
 
                 action = d["action"]
 
@@ -280,6 +330,11 @@ class GRPO():
         total_reward = 0.0
 
         for step in range(steps):
+            # if step == 0:
+            #     self.inspect_policy(
+            #         model, tokenizer, scripts[0], "BEFORE UPDATE"
+            #     )
+
             script = scripts[step % len(scripts)]
             optimizer.zero_grad(set_to_none=True)
             
@@ -287,9 +342,19 @@ class GRPO():
             total_reward += avg_reward
 
             if loss is not None:
-                torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0, error_if_nonfinite=True)
-                optimizer.step()
+                grad_norm = torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0, error_if_nonfinite=True)
+                #optimizer.step()
                 updates += 1
+
+                # if step == 0:
+                #     print(f"Gradient norm BEFORE clipping: {grad_norm.item():.6f}")
+
+                optimizer.step()
+
+                # if step == 0:
+                #     self.inspect_policy(
+                #         model, tokenizer, scripts[0], "AFTER UPDATE"
+                #     )
 
             #if (step + 1) % 5 == 0 or step == 0 or step + 1 == steps:
             loss_str = f"{loss:.3f}" if loss is not None else "N/A (skipped)"

@@ -231,7 +231,7 @@ class GRPO():
             (rewards > 0).float().mean().item()
         )
 
-        print(f"Positive reward rate: {positive_reward_rate:.3f}")
+        # print(f"Positive reward rate: {positive_reward_rate:.3f}")
 
         reward_spread = (
             rewards.max() - rewards.min()
@@ -279,40 +279,39 @@ class GRPO():
         return total_loss, mean_reward
 
 
-    def evaluate_policy(self, model, tokenizer, script, num_samples, save_dir):
+    def evaluate_policy(self, model, tokenizer, scripts, save_dir=None):
         model.eval()
         rewards = []
         all_decisions = []
 
         with torch.no_grad():
-            for _ in range(num_samples):
-                decision = self.sample_pause_sequence(
-                            model, tokenizer, script["sentences"], script["budget_K"])
+            for script in scripts:
+                output = self.sample_pause_sequence(model, tokenizer, script["sentences"], script["budget_K"])
 
-                decisions = decision["decisions"]
+                decisions = output["decisions"]
 
                 r = self.longest_reward(decisions, script["sentences"], script["budget_K"])
                 rewards.append(r)
-                all_decisions.append(decisions)
 
-        avg_reward = sum(rewards) / len(rewards)
+            if save_dir is not None:
+                save_dir = save_dir + "/policy_evaluation.txt"
+                Path(save_dir).parent.mkdir(parents=True, exist_ok=True)
 
-        save_dir = save_dir + "/policy_evaluation.txt"
-        Path(save_dir).parent.mkdir(parents=True, exist_ok=True)
+                with open(save_dir, "w") as file:
+                    file.write(f"Synthetic reward on novel script: {rewards[0]:.3f}\n\n")
 
-        with open(save_dir, "w") as file:
-            #print(f"Average synthetic reward on novel script: {avg_reward:.3f}")
-            file.write(f"Synthetic reward on novel script: {rewards[0]:.3f}\n\n")
+                    for script, pause_duration in zip(script["sentences"], all_decisions[0]):
+                        if pause_duration == 1:
+                            text = script + " " + "[PAUSE]" + " \n"
+                            file.write(text)
+                        else:
+                            text = script + " " + "[NO PAUSE]" + " \n"
+                            file.write(text)
 
-            for script, pause_duration in zip(script["sentences"], all_decisions[0]):
-                if pause_duration == 1:
-                    text = script + " " + "[PAUSE]" + " \n"
-                    file.write(text)
-                else:
-                    text = script + " " + "[NO PAUSE]" + " \n"
-                    file.write(text)
+                return
 
-        return
+            else: 
+                return sum(rewards) / len(scripts)
 
     def train_synthetic(self, model, tokenizer, scripts, steps, group_size, lr, save_dir):
         if not scripts or steps < 1 or group_size < 2:
@@ -358,10 +357,22 @@ class GRPO():
 
             #if (step + 1) % 5 == 0 or step == 0 or step + 1 == steps:
             loss_str = f"{loss:.3f}" if loss is not None else "N/A (skipped)"
-            print(
-                f"Step {step + 1:4d}/{steps} | Loss = {loss_str}| mean reward "
-                f"{total_reward / (step + 1):.3f} | updates {updates}/{step + 1}"
-            )
+            if (step + 1) % 5 == 0 or step == 0 or step + 1 == steps:
+                holdout_reward = self.evaluate_policy(model, tokenizer, scripts, None)
 
+                print(
+                    f"Step {step + 1:4d}/{steps} | Loss = {loss_str}| Total Mean reward "
+                    f"{total_reward / (step + 1):.3f} "
+                    f"Holdout Reward = {holdout_reward:.3f} | updates {updates}/{step + 1}"
+                )
+
+            else: 
+                print(
+                    f"Step {step + 1:4d}/{steps} | Loss = {loss_str}| Total Mean reward "
+                    f"{total_reward / (step + 1):.3f} "
+                    f"Holdout Reward = --.--- | updates {updates}/{step + 1}"
+                )
+            
+        #Final Trained save and evaluation
         save_policy(model, save_dir)
-        self.evaluate_policy(model, tokenizer, script, 30, save_dir)
+        self.evaluate_policy(model, tokenizer, scripts, save_dir)

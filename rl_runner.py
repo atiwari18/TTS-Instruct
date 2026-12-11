@@ -3,6 +3,7 @@ from models.qwen_classifer import QwenBinaryClassifier
 from RL.grpo import GRPO
 from utils.utils import load_script
 import argparse
+import os
 
 def parse_args():
     parser = argparse.ArgumentParser("GRPO RL Synthetic RUN")
@@ -12,6 +13,7 @@ def parse_args():
     parser.add_argument("--steps", type=int, default=300)
     parser.add_argument("--group_size", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--ratio", type=float, default=0.8)
     parser.add_argument("--K", type=int, default=2)
 
     return parser.parse_args()
@@ -29,18 +31,7 @@ if __name__ == "__main__":
     grpo = GRPO()
 
     #Load Scipts
-    script1 = load_script("./scripts//script1.txt", args.K)
-    script2 = load_script("./scripts//script2.txt", args.K)
-    script3 = load_script("./scripts//script3.txt", args.K)
-    script4 = load_script("./scripts//script4.txt", args.K)
-    script5 = load_script("./scripts//script5.txt", args.K)
-    script6 = load_script("./scripts//script6.txt", args.K)
-    script7 = load_script("./scripts//script7.txt", args.K)
-    script8 = load_script("./scripts//script8.txt", args.K)
-    script9 = load_script("./scripts//script9.txt", args.K)
-    script10 = load_script("./scripts//script10.txt", args.K)
-    script11 = load_script("./scripts//script11.txt", args.K)
-    scripts = [script1, script2, script3, script4, script5, script6, script7, script8, script9, script10]
+    
 
     grpo.train_synthetic(model, tokenizer, scripts, args.steps, args.group_size, args.lr, args.save_dir)
 

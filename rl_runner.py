@@ -9,7 +9,7 @@ def parse_args():
     parser = argparse.ArgumentParser("GRPO RL Synthetic RUN")
 
     parser.add_argument("--model_name", type=str, default="Qwen/Qwen3-8B-Base")
-    parser.add_argument("--save_dir", type=str, default="saved_policy/nov-28-2026-run-3")
+    parser.add_argument("--save_dir", type=str, default="saved_policy/RL-G2")
     parser.add_argument("--steps", type=int, default=300)
     parser.add_argument("--group_size", type=int, default=4)
     parser.add_argument("--lr", type=float, default=1e-4)
@@ -31,8 +31,6 @@ if __name__ == "__main__":
     grpo = GRPO()
 
     #Load Scipts
-    
+    scripts = load_script("scripts", args.K)
 
     grpo.train_synthetic(model, tokenizer, scripts, args.steps, args.group_size, args.lr, args.save_dir)
-
-    grpo.evaluate_policy(model, tokenizer, script11, 30, args.save_dir)

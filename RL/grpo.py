@@ -203,18 +203,18 @@ class GRPO():
             for t in decisions
         }
 
-        print(
-            f"Unique sequences: "
-            f"{len(unique_sequences)}/{group_size}"
-        )
+        # print(
+        #     f"Unique sequences: "
+        #     f"{len(unique_sequences)}/{group_size}"
+        # )
 
-        print(
-            "Selected pauses:",
-            [
-                [i + 1 for i, a in enumerate(t["decisions"]) if a == 1]
-                for t in decisions
-            ]
-        )
+        # print(
+        #     "Selected pauses:",
+        #     [
+        #         [i + 1 for i, a in enumerate(t["decisions"]) if a == 1]
+        #         for t in decisions
+        #     ]
+        # )
 
         #Calculating advantages
         rewards = torch.tensor(rewards, dtype=torch.float32)
@@ -292,6 +292,7 @@ class GRPO():
 
                 r = self.longest_reward(decisions, script["sentences"], script["budget_K"])
                 rewards.append(r)
+                all_decisions.append(decisions)
 
             if save_dir is not None:
                 save_dir = save_dir + "/policy_evaluation.txt"
@@ -317,6 +318,10 @@ class GRPO():
         if not scripts or steps < 1 or group_size < 2:
             raise ValueError("Training needs scripts, steps >= 1, and group_size >= 2")
 
+        split_idx = int(len(scripts) * 0.8)
+        train = scripts[:split_idx]
+        holdout = scripts[split_idx:]
+
         groups = [{"params": list(model.classifier.parameters()), "lr": lr}]
         
         if model.use_lora:
@@ -334,7 +339,7 @@ class GRPO():
             #         model, tokenizer, scripts[0], "BEFORE UPDATE"
             #     )
 
-            script = scripts[step % len(scripts)]
+            script = train[step % len(train)]
             optimizer.zero_grad(set_to_none=True)
             
             loss, avg_reward = self.grpo_steps(model, tokenizer, script, group_size)
@@ -342,7 +347,6 @@ class GRPO():
 
             if loss is not None:
                 grad_norm = torch.nn.utils.clip_grad_norm_([p for p in model.parameters() if p.requires_grad], 1.0, error_if_nonfinite=True)
-                #optimizer.step()
                 updates += 1
 
                 # if step == 0:
@@ -358,18 +362,18 @@ class GRPO():
             #if (step + 1) % 5 == 0 or step == 0 or step + 1 == steps:
             loss_str = f"{loss:.3f}" if loss is not None else "N/A (skipped)"
             if (step + 1) % 5 == 0 or step == 0 or step + 1 == steps:
-                holdout_reward = self.evaluate_policy(model, tokenizer, scripts, None)
+                holdout_reward = self.evaluate_policy(model, tokenizer, holdout, None)
 
                 print(
                     f"Step {step + 1:4d}/{steps} | Loss = {loss_str}| Total Mean reward "
-                    f"{total_reward / (step + 1):.3f} "
+                    f"{total_reward / (step + 1):.3f} | "
                     f"Holdout Reward = {holdout_reward:.3f} | updates {updates}/{step + 1}"
                 )
 
             else: 
                 print(
                     f"Step {step + 1:4d}/{steps} | Loss = {loss_str}| Total Mean reward "
-                    f"{total_reward / (step + 1):.3f} "
+                    f"{total_reward / (step + 1):.3f} | "
                     f"Holdout Reward = --.--- | updates {updates}/{step + 1}"
                 )
             

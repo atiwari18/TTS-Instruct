@@ -295,18 +295,20 @@ class GRPO():
                 all_decisions.append(decisions)
 
             if save_dir is not None:
+                to_write = scripts[0]
+
                 save_dir = save_dir + "/policy_evaluation.txt"
                 Path(save_dir).parent.mkdir(parents=True, exist_ok=True)
 
                 with open(save_dir, "w") as file:
                     file.write(f"Synthetic reward on novel script: {rewards[0]:.3f}\n\n")
 
-                    for script, pause_duration in zip(script["sentences"], all_decisions[0]):
+                    for sentence, pause_duration in zip(to_write["sentences"], all_decisions[0]):
                         if pause_duration == 1:
-                            text = script + " " + "[PAUSE]" + " \n"
+                            text = sentence + " " + "[PAUSE]" + " \n"
                             file.write(text)
                         else:
-                            text = script + " " + "[NO PAUSE]" + " \n"
+                            text = sentence + " " + "[NO PAUSE]" + " \n"
                             file.write(text)
 
                 return
